@@ -1,5 +1,7 @@
 const express = require('express');
 const cors    = require('cors');
+const fs      = require('fs').promises;
+const path    = require('path');
 const app     = express();
 
 app.use(cors({
@@ -8,22 +10,56 @@ app.use(cors({
   allowedHeaders: ['Content-Type']
 }));
 app.use(express.json());
+app.use((req, _, next) => { console.log(req.method, req.url); next() });
 
-let posts = [
-  { id: 1, title: 'Bài viết đầu tiên', content: 'Nội dung bài 1', author: 'Admin' },
-  { id: 2, title: 'Hướng dẫn NextJS', content: 'Nội dung bài 2', author: 'Admin' },
-];
+// Nâng cao 3 — Lưu dữ liệu vào file JSON
+const PATH = path.join(__dirname, 'data.json');
 
-app.get('/api/posts', (req, res) => {
-  res.json(posts);
+async function readData() {
+  try {
+    const raw = await fs.readFile(PATH, 'utf-8');
+    return JSON.parse(raw);
+  } catch (error) {
+    // Nếu file chưa tồn tại, trả về data mặc định
+    return { posts: [], comments: [] };
+  }
+}
+
+async function writeData(data) {
+  await fs.writeFile(PATH, JSON.stringify(data, null, 2));
+}
+
+// Lấy danh sách bài viết (kèm số lượng comment)
+app.get('/api/posts', async (req, res) => {
+  const data = await readData();
+  const postsWithCount = data.posts.map(p => ({
+    ...p,
+    commentCount: data.comments.filter(c => c.postId === p.id).length
+  }));
+  res.json(postsWithCount);
 });
 
-app.post('/api/posts', (req, res) => {
-  const { title, content, author } = req.body;
+// Lấy 1 bài viết chi tiết
+app.get('/api/posts/:id', async (req, res) => {
+  const id   = Number(req.params.id);
+  const data = await readData();
+  const post = data.posts.find(p => p.id === id);
 
+  if (!post)
+    return res.status(404).json({ error: 'Không tìm thấy bài viết' });
+
+  res.json({
+    ...post,
+    commentCount: data.comments.filter(c => c.postId === id).length
+  });
+});
+
+app.post('/api/posts', async (req, res) => {
+  const { title, content, author } = req.body;
   if (!title || !content || !author)
     return res.status(400).json({ error: 'Thiếu dữ liệu' });
 
+  const data = await readData();
   const newPost = {
     id: Date.now(),
     title,
@@ -31,30 +67,86 @@ app.post('/api/posts', (req, res) => {
     author,
     createdAt: new Date().toISOString()
   };
-  posts.push(newPost);
+  data.posts.push(newPost);
+  await writeData(data);
   res.status(201).json(newPost);
 });
 
-app.put('/api/posts/:id', (req, res) => {
+app.put('/api/posts/:id', async (req, res) => {
   const id    = Number(req.params.id);
-  const index = posts.findIndex(p => p.id === id);
+  const data  = await readData();
+  const index = data.posts.findIndex(p => p.id === id);
 
   if (index === -1)
     return res.status(404).json({ error: 'Không tìm thấy' });
 
-  posts[index] = { ...posts[index], ...req.body };
-  res.json(posts[index]);
+  data.posts[index] = { ...data.posts[index], ...req.body };
+  await writeData(data);
+  res.json(data.posts[index]);
 });
 
-app.delete('/api/posts/:id', (req, res) => {
+app.delete('/api/posts/:id', async (req, res) => {
   const id    = Number(req.params.id);
-  const index = posts.findIndex(p => p.id === id);
+  const data  = await readData();
+  const index = data.posts.findIndex(p => p.id === id);
 
   if (index === -1)
     return res.status(404).json({ error: 'Không tìm thấy bài viết' });
 
-  posts.splice(index, 1);
+  data.posts.splice(index, 1);
+  // Nâng cao 4: Xoá luôn các comment của bài viết này
+  data.comments = data.comments.filter(c => c.postId !== id);
+  
+  await writeData(data);
   res.json({ message: 'Đã xoá thành công' });
+});
+
+// ========================
+// Nâng cao 4 — COMMENTS
+// ========================
+
+app.get('/api/posts/:id/comments', async (req, res) => {
+  const postId = Number(req.params.id);
+  const data = await readData();
+  const postComments = data.comments.filter(c => c.postId === postId);
+  res.json(postComments);
+});
+
+app.post('/api/posts/:id/comments', async (req, res) => {
+  const postId = Number(req.params.id);
+  const data   = await readData();
+  const post   = data.posts.find(p => p.id === postId);
+
+  if (!post)
+    return res.status(404).json({ error: 'Không tìm thấy bài viết' });
+
+  const { author, content } = req.body;
+  if (!author || !content)
+    return res.status(400).json({ error: 'Thiếu dữ liệu' });
+
+  const newComment = {
+    id: Date.now(),
+    postId,
+    author,
+    content,
+    createdAt: new Date().toISOString()
+  };
+  data.comments.push(newComment);
+  await writeData(data);
+  res.status(201).json(newComment);
+});
+
+app.delete('/api/comments/:commentId', async (req, res) => {
+  const commentId = Number(req.params.commentId);
+  const data = await readData();
+  const index = data.comments.findIndex(c => c.id === commentId);
+
+  if (index === -1)
+    return res.status(404).json({ error: 'Không tìm thấy bình luận' });
+
+  data.comments.splice(index, 1);
+  await writeData(data);
+  res.json({ message: 'Đã xoá bình luận' });
 });
 
 app.listen(5000, () =>

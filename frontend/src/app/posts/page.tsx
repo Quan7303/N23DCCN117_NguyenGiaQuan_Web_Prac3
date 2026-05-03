@@ -43,14 +43,28 @@ export default function PostsPage() {
     onError: () => toast.error('Cập nhật thất bại!'),
   });
 
-  // Nâng cao 2 — Mutation xoá — tự invalidate cache sau khi thành công
+  // Nâng cao 2 + Bài tập bắt buộc — Mutation xoá với optimistic update
   const deleteMutation = useMutation({
     mutationFn: (id: number) => api.delete(`/api/posts/${id}`),
+    onMutate: async (deletedId) => {
+      await queryClient.cancelQueries({ queryKey: ['posts'] });
+      const previousPosts = queryClient.getQueryData(['posts']);
+      // Cập nhật state NGAY (optimistic update)
+      queryClient.setQueryData(['posts'], (old: any) => 
+        old?.filter((p: any) => p.id !== deletedId) || []
+      );
+      return { previousPosts };
+    },
+    onError: (err, deletedId, context) => {
+      queryClient.setQueryData(['posts'], context?.previousPosts);
+      toast.error('Xoá thất bại, thử lại!');
+    },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['posts'] });
       toast.success('Đã xoá bài viết', { icon: '🗑️' });
     },
-    onError: () => toast.error('Xoá thất bại!'),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ['posts'] });
+    }
   });
 
   // Bước 5 — handleSubmit
@@ -65,7 +79,7 @@ export default function PostsPage() {
 
   // Bài tập bắt buộc — Phần 2: hàm xoá + revalidate
   const handleDelete = async (id: number) => {
-    if (!confirm('Bạn chắc chắn muốn xoá bài viết này?')) return;
+    if (!window.confirm('Bạn chắc chắn muốn xoá bài viết này?')) return;
     deleteMutation.mutate(id);
   };
 
@@ -121,10 +135,17 @@ export default function PostsPage() {
       ) : (
         /* Phần 3 — UI: nút Xoá trong danh sách (y hệt PDF) */
         posts.map((p: any) => (
-          <div key={p.id} className='flex justify-between items-center p-3 border rounded mb-2'>
+          <div key={p.id} className='flex justify-between items-center p-3 border rounded mb-2 bg-white hover:shadow-sm transition'>
             <div>
-              <h3 className='font-bold'>{p.title}</h3>
-              <p className='text-sm text-gray-500'>{p.author} · {p.content}</p>
+              <a href={`/posts/${p.id}`} className='font-bold text-lg hover:text-blue-600 hover:underline'>
+                {p.title}
+              </a>
+              <p className='text-sm text-gray-500 mb-1'>{p.author} · {p.content}</p>
+              {p.commentCount !== undefined && (
+                <span className='text-xs text-blue-500 bg-blue-50 px-2 py-1 rounded-full'>
+                  💬 {p.commentCount} bình luận
+                </span>
+              )}
             </div>
             <div className='flex gap-2'>
               <button
